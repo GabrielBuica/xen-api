@@ -345,6 +345,19 @@ let start ~__context ~vm ~start_paused ~force =
   ( match vmr.API.vM_VGPUs with
   | [] ->
       Xapi_xenops.start ~__context ~self:vm start_paused force
+  | vgpus
+    when !Xapi_globs.hwtest_vgpu_no_quiesce
+         && not
+              (List.exists
+                 (fun self ->
+                   let self = Db.VGPU.get_type ~__context ~self in
+                   Xapi_vgpu_type.requires_passthrough ~__context ~self
+                   = Some `PF
+                 )
+                 vgpus
+              ) ->
+      debug "%s: HWTEST: vGPU start without quiescing gpumon" __FUNCTION__ ;
+      Xapi_xenops.start ~__context ~self:vm start_paused force
   | _ ->
       Xapi_gpumon.with_gpumon_stopped ~timeout:!Xapi_globs.gpumon_stop_timeout
         (fun () -> Xapi_xenops.start ~__context ~self:vm start_paused force

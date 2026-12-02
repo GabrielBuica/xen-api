@@ -1436,6 +1436,10 @@ let nvidia_t4_sriov = ref Nvidia_DEFAULT
     we stop gpumon. *)
 let nvidia_gpumon_detach = ref false
 
+(** HWTEST ONLY (gpu-arch review, M4): true - a VM whose vGPUs need no
+    pass-through of a whole card starts without quiescing gpumon. *)
+let hwtest_vgpu_no_quiesce = ref false
+
 let failed_login_alert_freq = ref 3600
 
 let factory_ntp_servers = ref []
@@ -1822,6 +1826,12 @@ let other_options =
     , Arg.Set nvidia_gpumon_detach
     , (fun () -> string_of_bool !nvidia_gpumon_detach)
     , "On VM start, detach the NVML library rather than stopping gpumon"
+    )
+  ; ( "hwtest-vgpu-no-quiesce"
+    , Arg.Set hwtest_vgpu_no_quiesce
+    , (fun () -> string_of_bool !hwtest_vgpu_no_quiesce)
+    , "HWTEST ONLY: start a VM whose vGPUs need no whole-card pass-through \
+       without stopping or detaching gpumon"
     )
   ; ( "compress-tracing-files"
     , Arg.Set compress_tracing_files
