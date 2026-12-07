@@ -397,6 +397,28 @@ let test_a_partition_backed_type_is_not_judged_by_its_size () =
   let _ = row ~__context ~pgpu 0L in
   check ~__context "counted from its partition" "Ok 1" pgpu t
 
+(* The same card at admission: booked rows next to an unbooked vGPU of each of
+   two types of one profile, each type two to a partition. Fault: the reader
+   guesses a slot for the second unbooked vGPU and admits one more T that the
+   card may have no room for *)
+let test_unbooked_vgpus_of_two_types_next_to_booked_rows_are_refused () =
+  let __context = Test_common.make_test_database () in
+  let t = partition_type ~__context ~max_vgpus:2L () in
+  let y = partition_type ~__context ~max_vgpus:2L () in
+  let pgpu = card ~__context [t; y] in
+  let _row0 = row ~__context ~pgpu 0L in
+  let row1 = row ~__context ~pgpu 1L in
+  let row2 = row ~__context ~pgpu 2L in
+  let _ = resident ~__context ~pgpu ~partition:row1 t in
+  let _ = resident ~__context ~pgpu ~partition:row2 y in
+  let _ = resident ~__context ~pgpu t in
+  let _ =
+    Test_common.make_vgpu ~__context ~_type:y ~scheduled_to_be_resident_on:pgpu
+      ()
+  in
+  check ~__context "refused, not one slot guessed" "Insufficient_capacity" pgpu
+    t
+
 let test =
   [
     ( "a divided GPU with no partition has no room"
@@ -474,5 +496,9 @@ let test =
   ; ( "a partition-backed type is not judged by its size"
     , `Quick
     , test_a_partition_backed_type_is_not_judged_by_its_size
+    )
+  ; ( "unbooked vGPUs of two types next to booked rows are refused"
+    , `Quick
+    , test_unbooked_vgpus_of_two_types_next_to_booked_rows_are_refused
     )
   ]
