@@ -9,4 +9,5 @@ let () =
     ; ("Test_client", Test_client.test)
     ; ("Test_vm_group", Test_vm_group.test)
     ; ("Test_gpu_partition_cli", Test_gpu_partition_cli.test)
+    ; ("Test_vgpu_extra_args_client", Test_vgpu_extra_args_client.test)
     ]

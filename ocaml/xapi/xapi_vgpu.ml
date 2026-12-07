@@ -140,6 +140,61 @@ let destroy ~__context ~self =
 
 let atomic_set_resident_on ~__context ~self:_ ~value:_ = assert false
 
+let refuse_extra_args ~self refusal =
+  raise
+    Api_errors.(
+      Server_error
+        ( vgpu_extra_args_not_allowed
+        , [
+            Ref.string_of self
+          ; Vgpu_extra_args.key_of_refusal refusal
+          ; Vgpu_extra_args.string_of_refusal refusal
+          ]
+        )
+    )
+
+(* Refused here, when it is set, rather than when the VM starts: a value that
+   failed at the start would leave a VM that does not boot *)
+let set_extra_args ~__context ~self ~value =
+  match Vgpu_extra_args.parse value with
+  | Ok _ ->
+      Db.VGPU.set_extra_args ~__context ~self ~value
+  | Error refusal ->
+      warn "%s: refusing the extra_args of VGPU %s: %s" __FUNCTION__
+        (Ref.string_of self)
+        (Vgpu_extra_args.string_of_refusal refusal) ;
+      refuse_extra_args ~self refusal
+
+(* The extra_args stored before the allow-list existed are kept, and a start
+   still passes them on, so no VM stops booting; each one that the allow-list
+   would refuse is named in the log *)
+let stored_not_allowed ~__context =
+  Db.VGPU.get_all_records ~__context
+  |> List.filter_map (fun (self, r) ->
+      match Vgpu_extra_args.parse r.API.vGPU_extra_args with
+      | Ok _ ->
+          None
+      | Error refusal ->
+          Some (self, r.API.vGPU_uuid, refusal)
+  )
+
+let stored_extra_args_not_allowed ~__context =
+  stored_not_allowed ~__context
+  |> List.map (fun (self, _, refusal) -> (self, refusal))
+
+(* The uuid is the one read with the record: a VGPU destroyed meanwhile must
+   not stop the warnings about the others *)
+let warn_on_stored_extra_args ~__context =
+  stored_not_allowed ~__context
+  |> List.iter (fun (_, uuid, refusal) ->
+      warn
+        "%s: VGPU %s holds extra_args that can no longer be set: %s. They are \
+         still passed to the vGPU daemon; set them again to a value that is \
+         allowed"
+        __FUNCTION__ uuid
+        (Vgpu_extra_args.string_of_refusal refusal)
+  )
+
 let copy ~__context ?(preserve_compatibility_metadata = true) ~vm vgpu =
   let all = Db.VGPU.get_record ~__context ~self:vgpu in
   let compatibility_metadata =
