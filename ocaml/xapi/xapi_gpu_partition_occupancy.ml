@@ -52,12 +52,17 @@ type row = {
   ; occupancy: API.ref_VGPU_type Capacity.occupancy
 }
 
+(* A read of a vGPU, or [None] for one destroyed since a list that names it
+   was read: such a vGPU holds nothing *)
+let vgpu_read f ~__context ~self =
+  try Some (f ~__context ~self) with Db_exn.DBCache_NotFound _ -> None
+
 (* Every binding counts: a vGPU both resident on and scheduled to a partition
    takes two of its slots, as it does on the card while it moves *)
 let occupancy_of ~__context partition (record : Db_actions.gPU_partition_t) =
   let types =
     record.gPU_partition_resident_VGPUs @ record.gPU_partition_scheduled_VGPUs
-    |> List.map (fun self -> Db.VGPU.get_type ~__context ~self)
+    |> List.filter_map (fun self -> vgpu_read Db.VGPU.get_type ~__context ~self)
   in
   match List.sort_uniq Ref.compare types with
   | [] ->
@@ -127,8 +132,14 @@ let unbound_holders ~__context ~pgpu ?placing rows =
             true
     )
   in
-  unbound Db.VGPU.get_resident_on_partition resident
-  @ unbound Db.VGPU.get_scheduled_to_be_resident_on_partition scheduled
+  (* a vGPU destroyed since is left to [place], which skips it *)
+  let partition_of get ~__context ~self =
+    vgpu_read get ~__context ~self |> Option.value ~default:Ref.null
+  in
+  unbound (partition_of Db.VGPU.get_resident_on_partition) resident
+  @ unbound
+      (partition_of Db.VGPU.get_scheduled_to_be_resident_on_partition)
+      scheduled
 
 let take ~vgpu_type ~slots = function
   | Capacity.Empty ->
@@ -139,67 +150,80 @@ let take ~vgpu_type ~slots = function
 (* How a vGPU with no partition booked is given one. [Best_fit] is the slot
    the chooser would give, for the vGPUs a dry run has placed. A vGPU running
    on the GPU went where the driver put it, which no read shows: [Whole] takes
-   all of an empty partition when there is one, so that the count is never
-   more than the GPU has. *)
+   all of an empty partition, and when none is left the GPU is not judged. A
+   slot guessed next to a booked vGPU could be one the driver gave to another
+   type, so the count could be more than the GPU has. *)
 type placement = Best_fit | Whole
 
-(* A time-sliced vGPU holds no partition. A partition-backed one that cannot
-   be placed is an [Error]: the GPU cannot be judged with it left out. *)
+(* A time-sliced vGPU, or one destroyed since it was listed, holds no
+   partition. A partition-backed one that cannot be placed is an [Error]: the
+   GPU cannot be judged with it left out. *)
 let place ~__context ~how rows vgpu =
-  let vgpu_type = Db.VGPU.get_type ~__context ~self:vgpu in
-  if not (Xapi_vgpu_type.is_mig_backed ~__context ~self:vgpu_type) then
-    Ok rows
-  else
-    let ( let* ) = Result.bind in
-    let* request =
-      request_of ~__context ~vgpu_type
-      |> Result.map_error (fun why ->
-          Printf.sprintf "vGPU %s cannot be counted: %s" (Ref.string_of vgpu)
-            why
-      )
-    in
-    let serving =
-      List.mapi (fun i row -> (i, row)) rows
-      |> List.filter (fun (_, row) ->
-          serves ~type_profile_id:request.profile row.record
-      )
-    in
-    let empty =
-      List.find_map
-        (function i, {occupancy= Capacity.Empty; _} -> Some i | _ -> None)
-        serving
-    in
-    let chosen =
-      match (how, empty) with
-      | Whole, Some i ->
-          Some (i, request.weight)
-      | Whole, None | Best_fit, _ ->
-          List.map
-            (fun (i, row) ->
-              ({Capacity.profile= request.profile; occupancy= row.occupancy}, i)
-            )
-            serving
-          |> fun geometry ->
-          Capacity.choose_instance ~geometry ~request
-          |> Option.map (fun i -> (i, 1))
-    in
-    match chosen with
-    | None ->
-        Error
-          (Printf.sprintf "vGPU %s has no free partition left for it"
-             (Ref.string_of vgpu)
-          )
-    | Some (chosen, slots) ->
-        Ok
-          (List.mapi
-             (fun i row ->
-               if i = chosen then
-                 {row with occupancy= take ~vgpu_type ~slots row.occupancy}
-               else
-                 row
-             )
-             rows
-          )
+  match vgpu_read Db.VGPU.get_type ~__context ~self:vgpu with
+  | None ->
+      Ok rows
+  | Some vgpu_type
+    when not (Xapi_vgpu_type.is_mig_backed ~__context ~self:vgpu_type) ->
+      Ok rows
+  | Some vgpu_type ->
+      let ( let* ) = Result.bind in
+      let* request =
+        request_of ~__context ~vgpu_type
+        |> Result.map_error (fun why ->
+            Printf.sprintf "vGPU %s cannot be counted: %s" (Ref.string_of vgpu)
+              why
+        )
+      in
+      let serving =
+        List.mapi (fun i row -> (i, row)) rows
+        |> List.filter (fun (_, row) ->
+            serves ~type_profile_id:request.profile row.record
+        )
+      in
+      let empty =
+        List.find_map
+          (function i, {occupancy= Capacity.Empty; _} -> Some i | _ -> None)
+          serving
+      in
+      let* chosen, slots =
+        match (how, empty) with
+        | Whole, Some i ->
+            Ok (i, request.weight)
+        | Whole, None ->
+            Error
+              (Printf.sprintf
+                 "vGPU %s runs on the GPU with no partition booked, and no \
+                  empty partition of its profile is left for it: which \
+                  partition the driver gave it cannot be told"
+                 (Ref.string_of vgpu)
+              )
+        | Best_fit, _ ->
+            List.map
+              (fun (i, row) ->
+                ( {Capacity.profile= request.profile; occupancy= row.occupancy}
+                , i
+                )
+              )
+              serving
+            |> fun geometry ->
+            Capacity.choose_instance ~geometry ~request
+            |> Option.map (fun i -> (i, 1))
+            |> Option.to_result
+                 ~none:
+                   (Printf.sprintf "vGPU %s has no free partition left for it"
+                      (Ref.string_of vgpu)
+                   )
+      in
+      Ok
+        (List.mapi
+           (fun i row ->
+             if i = chosen then
+               {row with occupancy= take ~vgpu_type ~slots row.occupancy}
+             else
+               row
+           )
+           rows
+        )
 
 (* The GPU's present rows with every vGPU it holds placed, or why a vGPU
    cannot be *)
