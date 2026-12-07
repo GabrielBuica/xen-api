@@ -40,6 +40,7 @@ let () =
      ; ("Test_gpu_partition_occupancy", Test_gpu_partition_occupancy.test)
      ; ("Test_gpu_partition_placement", Test_gpu_partition_placement.test)
      ; ("Test_gpu_partition_suspend", Test_gpu_partition_suspend.test)
+     ; ("Test_gpu_partition_rebuild", Test_gpu_partition_rebuild.test)
      ; ("Test_pgpu_partition_capacity", Test_pgpu_partition_capacity.test)
      ; ("Test_gpu_capacity_reason", Test_gpu_capacity_reason.test)
      ; ("Test_evacuation_plan", Test_evacuation_plan.test)

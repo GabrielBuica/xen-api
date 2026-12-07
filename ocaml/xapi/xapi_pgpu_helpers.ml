@@ -368,6 +368,14 @@ let check_VGPU_type_defined ~__context ~vgpu_type =
 let remaining_capacity ?placing ?kept ~__context ~self ~vgpu_type
     ~pre_allocate_list () =
   try
+    (* Its host is changing its division: what it will hold is not known yet,
+       and a VM placed on it now could start in the middle of a step *)
+    let* () =
+      if Db.PGPU.get_being_divided ~__context ~self then
+        skip ~self ~vgpu_type "its host is dividing it"
+      else
+        Ok ()
+    in
     let* () = check_VGPU_type_allowed ~__context ~self ~vgpu_type in
     let convert_capacity capacity =
       if capacity > 0L then
