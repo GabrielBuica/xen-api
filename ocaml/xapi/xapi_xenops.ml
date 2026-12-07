@@ -1495,18 +1495,6 @@ let create_metadata ~__context ~self =
 
 let id_of_vm ~__context ~self = Db.VM.get_uuid ~__context ~self
 
-(* The SR-IOV function of a vGPU cannot change while its domain exists: a
-   migrated domain gets the destination's function from the remapped
-   metadata the receiving xenopsd imports, not from xapi. But reserving a
-   migration destination writes the destination's function into VGPU.PCI
-   while the domain still runs here, and create_metadata reads VGPU.PCI. So
-   when refreshing the metadata of a domain xenopsd already knows, for each
-   vGPU whose pushed function differs from the stored one, keep the stored
-   function and physical function and move the PCI entry for the pushed
-   function back to the stored one, rather than pushing another host's
-   devices into the domain's stored config; that stored function is also
-   what a failed migration restores VGPU.PCI from. A vGPU without a
-   function, and other PCI devices, are pushed as they are. *)
 (* The metadata with no vGPU pinned to a GPU instance *)
 let without_instance_ids (md : Metadata.t) =
   let unpinned (vgpu : Vgpu.t) =
@@ -1521,6 +1509,18 @@ let without_instance_ids (md : Metadata.t) =
   in
   {md with Metadata.vgpus= List.map unpinned md.Metadata.vgpus}
 
+(* The SR-IOV function of a vGPU cannot change while its domain exists: a
+   migrated domain gets the destination's function from the remapped
+   metadata the receiving xenopsd imports, not from xapi. But reserving a
+   migration destination writes the destination's function into VGPU.PCI
+   while the domain still runs here, and create_metadata reads VGPU.PCI. So
+   when refreshing the metadata of a domain xenopsd already knows, for each
+   vGPU whose pushed function differs from the stored one, keep the stored
+   function and physical function and move the PCI entry for the pushed
+   function back to the stored one, rather than pushing another host's
+   devices into the domain's stored config; that stored function is also
+   what a failed migration restores VGPU.PCI from. A vGPU without a
+   function, and other PCI devices, are pushed as they are. *)
 let keep_running_vfs ~(stored : Vgpu.t list) (md : Metadata.t) =
   let kept (vgpu : Vgpu.t) =
     match
@@ -1907,17 +1907,43 @@ module Xenopsd_metadata = struct
     let@ __context = Context.with_tracing ~__context __FUNCTION__ in
     with_lock metadata_m (fun () -> delete_nolock ~__context id)
 
-  let update ?(pins = `Booked) ~__context ~self () =
+  (* The VMs this host is sending live to another pool, by uuid. Guarded by
+     metadata_m *)
+  let moving_to_another_pool = ref StringSet.empty
+
+  (* The metadata pushed for a VM: with no vGPU pinned to a GPU instance while
+     the VM moves to another pool, whose booking this pool does not know.
+     Every push, from the refresh before the move or from an event on the VM
+     during it, carries the same, or the receiving xenopsd may build the
+     destination on the source's instance id. The caller holds metadata_m *)
+  let metadata_to_push ~__context ~self =
+    let md = create_metadata ~__context ~self in
+    if StringSet.mem (id_of_vm ~__context ~self) !moving_to_another_pool then
+      without_instance_ids md
+    else
+      md
+
+  (* Run [f] with the VM marked as moving to another pool, and unmark it
+     however [f] ends. The next push after a failed move pins the vGPUs
+     again *)
+  let while_moving_to_another_pool ~__context ~self f =
+    let id = id_of_vm ~__context ~self in
+    let set g =
+      with_lock metadata_m (fun () ->
+          moving_to_another_pool := g id !moving_to_another_pool
+      )
+    in
+    set StringSet.add ;
+    Fun.protect ~finally:(fun () -> set StringSet.remove) f
+
+  let update ~__context ~self () =
     let@ __context = Context.with_tracing ~__context __FUNCTION__ in
     let id = id_of_vm ~__context ~self in
     let queue_name = queue_of_vm ~__context ~self in
     with_lock metadata_m (fun () ->
         let dbg = Context.string_of_task_and_tracing __context in
         if vm_exists_in_xenopsd queue_name dbg id then
-          let md = create_metadata ~__context ~self in
-          let md =
-            match pins with `Booked -> md | `None -> without_instance_ids md
-          in
+          let md = metadata_to_push ~__context ~self in
           let md =
             if
               List.for_all
@@ -1954,20 +1980,27 @@ module Xenopsd_metadata = struct
      instance's id within the pool, and with none to another pool, whose
      booking this pool does not know. A VM none of whose vGPUs holds a
      partition is not touched *)
-  let refresh_before_move ~__context ~self ~intra_pool =
+  let refresh_before_move ~__context ~self =
     let holds_partition vgpu =
       Db.VGPU.get_scheduled_to_be_resident_on_partition ~__context ~self:vgpu
       <> Ref.null
       || Db.VGPU.get_resident_on_partition ~__context ~self:vgpu <> Ref.null
     in
     if List.exists holds_partition (Db.VM.get_VGPUs ~__context ~self) then
-      let pins =
-        if intra_pool then
-          `Booked
-        else
-          `None
-      in
-      update ~pins ~__context ~self ()
+      update ~__context ~self ()
+
+  (* Send the VM with [f], after refresh_before_move. To another pool the
+     VM is marked as moving there until [f] ends, so that no push in that
+     time, the refresh's or one on an event, pins a vGPU *)
+  let move ~__context ~self ~intra_pool f =
+    let move () =
+      refresh_before_move ~__context ~self ;
+      f ()
+    in
+    if intra_pool then
+      move ()
+    else
+      while_moving_to_another_pool ~__context ~self move
 end
 
 let add_caches id =
