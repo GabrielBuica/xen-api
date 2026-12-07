@@ -46,6 +46,7 @@ let () =
      ; ("Test_gpu_capacity_reason", Test_gpu_capacity_reason.test)
      ; ("Test_evacuation_plan", Test_evacuation_plan.test)
      ; ("Test_pgpu_requires_reset", Test_pgpu_requires_reset.test)
+     ; ("Test_gpu_audit", Test_gpu_audit.test)
      ; ("Test_pool_apply_edition", Test_pool_apply_edition.test)
      ; ("Test_pool_update", Test_pool_update.test)
      ; ("Test_pool_db_backup", Test_pool_db_backup.test)
