@@ -894,13 +894,22 @@ module Vendor_nvidia = struct
     | Some name
       when name <> "" && name <> Printf.sprintf "Device %04x" vsubdev_id ->
         name
-    | (Some _ | None) when type_name <> "" ->
-        debug "Pci.lookup_subsystem_device_name: no name for %04x, using %S"
-          vsubdev_id type_name ;
-        type_name
-    | pci_name ->
-        debug "Pci.lookup_subsystem_device_name: no name for %04x" vsubdev_id ;
-        Option.value ~default:"" pci_name
+    | pci_name -> (
+        let pci_name = Option.value ~default:"" pci_name in
+        match type_name with
+        | "" ->
+            debug
+              "Pci.lookup_subsystem_device_name: no name for %04x (%S), and \
+               the configuration file gives none: keeping %S"
+              vsubdev_id pci_name pci_name ;
+            pci_name
+        | _ ->
+            debug
+              "Pci.lookup_subsystem_device_name: no name for %04x (%S), using \
+               the configuration file's name %S"
+              vsubdev_id pci_name type_name ;
+            type_name
+      )
 
   let vgpu_type_of_conf pci_access vendor_name _ conf =
     let open Identifier in
