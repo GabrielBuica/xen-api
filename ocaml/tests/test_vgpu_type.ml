@@ -30,7 +30,7 @@ module NvidiaTest = struct
           "None"
     in
     Printf.sprintf
-      "%04x %s %04x %04x %Ld %Ld %Ld %Ldx%Ld slices=%s max_vgpus=%s"
+      "%04x %s %04x %04x %Ld %Ld %Ld %Ldx%Ld slices=%s max_vgpus=%s name=%S"
       conf.identifier.pdev_id
       ( match conf.identifier.psubdev_id with
       | Some id ->
@@ -42,6 +42,7 @@ module NvidiaTest = struct
       conf.num_heads conf.max_instance conf.max_x conf.max_y
       (opt conf.partition_slices)
       (opt conf.partition_max_vgpus)
+      conf.type_name
 
   (* A type supported by the partitioned test card 3336:4446 *)
   let partitioned_conf ~vsubdev_id ~type_id ~name ~max_instance
@@ -65,6 +66,7 @@ module NvidiaTest = struct
       ; max_y= 4320L
       ; file_path= "test_data/nvidia-whitelist.xml"
       ; type_id
+      ; type_name= name
       ; compatible_model_names_in_vm= []
       ; compatible_model_names_on_pgpu= [name]
       ; partition_slices
@@ -113,6 +115,7 @@ module NvidiaTest = struct
                 ; max_y= 1200L
                 ; file_path= "test_data/nvidia-whitelist.xml"
                 ; type_id= "11"
+                ; type_name= "TYPE FOO1"
                 ; compatible_model_names_in_vm= []
                 ; compatible_model_names_on_pgpu= ["TYPE FOO1"]
                 ; partition_slices= None
@@ -141,6 +144,7 @@ module NvidiaTest = struct
                 ; max_y= 1200L
                 ; file_path= "test_data/nvidia-whitelist.xml"
                 ; type_id= "11"
+                ; type_name= "TYPE FOO1"
                 ; compatible_model_names_in_vm= []
                 ; compatible_model_names_on_pgpu= ["TYPE FOO1"]
                 ; partition_slices= None
@@ -169,6 +173,7 @@ module NvidiaTest = struct
                 ; max_y= 1600L
                 ; file_path= "test_data/nvidia-whitelist.xml"
                 ; type_id= "20"
+                ; type_name= "TYPE FOO2"
                 ; compatible_model_names_in_vm= []
                 ; compatible_model_names_on_pgpu= ["TYPE FOO2"]
                 ; partition_slices= None
@@ -193,6 +198,7 @@ module NvidiaTest = struct
                 ; max_y= 1200L
                 ; file_path= "test_data/nvidia-whitelist.xml"
                 ; type_id= "21"
+                ; type_name= "TYPE FOO3"
                 ; compatible_model_names_in_vm= []
                 ; compatible_model_names_on_pgpu= ["TYPE FOO3"]
                 ; partition_slices= None
@@ -270,6 +276,67 @@ module NvidiaTest = struct
         ; (* Lower version should not match *)
           (("530.400", ["430.200+"; "typo_error"]), false)
           (* Any typo means we don't support it *)
+        ]
+  end)
+
+  module ModelNameIo = struct
+    type input_t = string option * int (* PCI-id name * subsystem id *)
+
+    type output_t = string
+
+    let string_of_input_t (name, vsubdev_id) =
+      Printf.sprintf "(%s, %04x)"
+        (match name with Some n -> Printf.sprintf "Some %S" n | None -> "None")
+        vsubdev_id
+
+    let string_of_output_t x = x
+  end
+
+  module ModelName = Generic.MakeStateless (struct
+    module Io = ModelNameIo
+
+    let transform (pci_name, vsubdev_id) =
+      Vendor_nvidia.model_name_of ~vsubdev_id ~type_name:"TYPE FOO1" pci_name
+
+    let tests =
+      `QuickAndAutoDocumented
+        [
+          ((Some "GRID M60-8Q", 0x115e), "GRID M60-8Q")
+        ; (* The PCI-id database names the type: its name is kept *)
+          ((None, 0x2160), "TYPE FOO1")
+        ; (* No name: the configuration file's name *)
+          ((Some "", 0x2160), "TYPE FOO1")
+        ; (* An empty name: the configuration file's name *)
+          ((Some "Device 2160", 0x2160), "TYPE FOO1")
+        ; (* libpci's placeholder for this subsystem id: the file's name *)
+          ((Some "Device 2160", 0x2161), "Device 2160")
+        ; (* Another id's placeholder text is a name, and is kept *)
+          ((Some "Device 21f8", 0x21f8), "TYPE FOO1")
+        ; (* The placeholder gives the id in lower-case hex *)
+          ((Some "Device 00ab", 0xab), "TYPE FOO1")
+        ; (* ... padded to four digits *)
+          ((Some "Device 21F8", 0x21f8), "Device 21F8")
+          (* libpci never gives upper-case hex: such a name is kept *)
+        ]
+  end)
+
+  (* A configuration file that gives a type an empty name replaces nothing *)
+  module ModelNameEmptyInFile = Generic.MakeStateless (struct
+    module Io = ModelNameIo
+
+    let transform (pci_name, vsubdev_id) =
+      Vendor_nvidia.model_name_of ~vsubdev_id ~type_name:"" pci_name
+
+    let tests =
+      `QuickAndAutoDocumented
+        [
+          ((Some "GRID M60-8Q", 0x115e), "GRID M60-8Q")
+        ; (* The PCI-id database's name *)
+          ((Some "Device 2160", 0x2160), "Device 2160")
+        ; (* libpci's placeholder stays, rather than an empty name *)
+          ((Some "", 0x2160), "")
+        ; (* No name from either *)
+          ((None, 0x2160), "") (* No name from either *)
         ]
   end)
 end
@@ -874,6 +941,33 @@ let test_last_sync_wins () =
     "k100 compatible_types_on_pgpu is the last sync's" [k100_ref]
     (Db.VGPU_type.get_compatible_types_on_pgpu ~__context ~self:k100_ref)
 
+(* A type that the PCI-id database does not name was stored with libpci's
+   placeholder. Once its name comes from the configuration file, the next sync
+   renames the same row, so a vGPU of the type keeps it *)
+let test_rename_keeps_row () =
+  let __context = make_test_database () in
+  let placeholder = {k100 with model_name= "Device 101e"} in
+  let self = find_or_create ~__context placeholder in
+  let uuid = Db.VGPU_type.get_uuid ~__context ~self in
+  let vgpu = Test_common.make_vgpu ~__context ~_type:self () in
+  let self' = find_or_create ~__context k100 in
+  Alcotest.check
+    (Alcotest_comparators.ref ())
+    "the renamed type keeps its row" self self' ;
+  Alcotest.(check string)
+    "the renamed type keeps its uuid" uuid
+    (Db.VGPU_type.get_uuid ~__context ~self) ;
+  Alcotest.(check string)
+    "the row has the configuration file's name" k100.model_name
+    (Db.VGPU_type.get_model_name ~__context ~self) ;
+  Alcotest.check
+    (Alcotest_comparators.ref ())
+    "the vGPU keeps its type" self
+    (Db.VGPU.get_type ~__context ~self:vgpu) ;
+  Alcotest.(check int)
+    "no other row" 1
+    (List.length (Db.VGPU_type.get_all ~__context))
+
 let int64_option = Alcotest.(option int64)
 
 (* Check what the database holds for a type's partition fields, both as
@@ -1101,6 +1195,7 @@ let test =
     )
   ; ("vendor_model_lookup", `Quick, test_vendor_model_lookup)
   ; ("last_sync_wins", `Quick, test_last_sync_wins)
+  ; ("rename_keeps_row", `Quick, test_rename_keeps_row)
   ; ("partition_fields_created", `Quick, test_partition_fields_created)
   ; ("partition_fields_updated", `Quick, test_partition_fields_updated)
   ; ("partition_fields_default", `Quick, test_partition_fields_default)
@@ -1121,6 +1216,8 @@ let tests =
     ; ( "_nvidia_host_driver_support_multiple_vgpu"
       , NvidiaTest.HostDriverMultipleVgpuSupport.tests
       )
+    ; ("_nvidia_model_name", NvidiaTest.ModelName.tests)
+    ; ("_nvidia_model_name_empty_in_file", NvidiaTest.ModelNameEmptyInFile.tests)
     ; ("_intel_read_whitelist_line", IntelTest.ReadWhitelistLine.tests)
     ; ("_intel_read_whitelist", IntelTest.ReadWhitelist.tests)
     ; ("_mxgpu_read_whitelist_line", AMDTest.ReadWhitelistLine.tests)
