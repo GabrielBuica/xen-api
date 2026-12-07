@@ -2962,8 +2962,11 @@ let destroy_instance_on_gpu ~held:(_ : held) ~__context ~lock ~card ~profile_id
 
 (* The helper's command that sets the MIG mode of [card], behind the same gate
    as [read_gpu]. A gate that stays shut is a refusal: nothing ran. Callers
-   hold gpu_partitioning_m *)
+   hold gpu_partitioning_m. A stuck verdict is forgotten first: it was taken
+   of GPU instances that the change removes *)
 let set_mig_mode_on_gpu ~held:(_ : held) ~__context ~lock ~card ~enable =
+  Xapi_gpu_health.forget ~__context ~card
+    ~why:"xapi is changing the card's MIG mode" ;
   let bdf = card_bdf ~__context card in
   match
     when_start_synced (fun () ->
