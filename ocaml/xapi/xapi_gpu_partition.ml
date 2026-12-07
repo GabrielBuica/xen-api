@@ -1057,6 +1057,11 @@ let split_args extra_args =
   |> List.map String.trim
   |> List.filter (fun arg -> not (String.equal arg ""))
 
+let without_instance_id extra_args =
+  split_args extra_args
+  |> List.filter (fun arg -> not (is_instance_id_argument arg))
+  |> String.concat ","
+
 (* The partition whose GPU-instance id is pinned: the one the VGPU is booked
    on for a start or a move, else the one it runs on. Only a booking is
    checked: the start must not pin an instance the GPU does not show, while a

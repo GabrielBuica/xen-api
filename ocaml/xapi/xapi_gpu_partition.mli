@@ -386,6 +386,9 @@ val start_extra_args :
     Refuses with VALUE_NOT_SUPPORTED an [extra_args] that holds an id of its
     own when a partition is pinned. *)
 
+val without_instance_id : string -> string
+(** [extra_args] with any GPU-instance id left out *)
+
 val assert_placement :
      card:[`PGPU] Ref.t
   -> taken:(int * int) list
