@@ -203,7 +203,7 @@ let test_a_stored_value_still_starts () =
   Alcotest.(check string)
     "passed on as it is" "foo=bar"
     (Xapi_gpu_partition.start_extra_args ~__context ~scheduled:Ref.null
-       ~extra_args:"foo=bar"
+       ~resident:Ref.null ~extra_args:"foo=bar"
     )
 
 (* Fault: the VGPUs the allow-list would refuse are not all found, or good
