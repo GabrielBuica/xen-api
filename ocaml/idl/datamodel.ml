@@ -8119,11 +8119,26 @@ module VGPU = struct
       ~allowed_roles:_R_LOCAL_ROOT_ONLY ~hide_from_docs:true ~pool_internal:true
       ()
 
+  let set_extra_args =
+    call ~name:"set_extra_args"
+      ~lifecycle:[(Published, rel_quebec, "")]
+      ~doc:
+        "Set the extra arguments of the vGPU. They are key=value arguments \
+         separated by commas, and each key must be one that the vGPU accepts \
+         here; anything else is refused with VGPU_EXTRA_ARGS_NOT_ALLOWED."
+      ~params:
+        [
+          (Ref _vgpu, "self", "The vGPU to modify")
+        ; (String, "value", "The new extra arguments")
+        ]
+      ~errs:[Api_errors.vgpu_extra_args_not_allowed]
+      ~allowed_roles:_R_POOL_OP ()
+
   let t =
     create_obj ~name:_vgpu ~descr:"A virtual GPU (vGPU)" ~doccomments:[]
       ~gen_constructor_destructor:false ~gen_events:true ~in_db:true
       ~lifecycle:[(Published, rel_boston, "")]
-      ~messages:[create; destroy; atomic_set_resident_on]
+      ~messages:[create; destroy; atomic_set_resident_on; set_extra_args]
       ~messages_default_allowed_roles:_R_POOL_OP ~persist:PersistEverything
       ~in_oss_since:None
       ~contents:
@@ -8168,7 +8183,7 @@ module VGPU = struct
             ~default_value:(Some (VMap [])) "compatibility_metadata"
             "VGPU metadata to determine whether a VGPU can migrate between two \
              PGPUs"
-        ; field ~qualifier:RW ~ty:String
+        ; field ~qualifier:StaticRO ~ty:String
             ~lifecycle:[(Published, rel_quebec, "")]
             ~default_value:(Some (VString "")) "extra_args"
             "Extra arguments for vGPU and passed to demu"

@@ -12,7 +12,8 @@
  * GNU Lesser General Public License for more details.
  *)
 
-(* The allow-list of a VGPU's extra_args: the parser.
+(* The allow-list of a VGPU's extra_args: the parser, and the refusal when they
+   are set.
 
    The comment above a case names a fault that compiles and turns the case
    red. *)
@@ -130,6 +131,58 @@ let test_the_instance_id_key_is_reserved () =
   Alcotest.(check string)
     "the key the start sets" "mig-gpu-instance-id" E.instance_id_key
 
+(* {2 The refusal when the value is set} *)
+
+let make_vgpu ?extra_args ~__context () =
+  Test_common.make_vgpu ~__context ?extra_args ()
+
+(* Fault: an accepted value is not stored *)
+let test_set_stores_an_allowed_value () =
+  let __context = Test_common.make_test_database () in
+  let self = make_vgpu ~__context () in
+  Xapi_vgpu.set_extra_args ~__context ~self ~value:"disable_vnc=1" ;
+  Alcotest.(check string)
+    "stored" "disable_vnc=1"
+    (Db.VGPU.get_extra_args ~__context ~self) ;
+  Xapi_vgpu.set_extra_args ~__context ~self ~value:"" ;
+  Alcotest.(check string) "cleared" "" (Db.VGPU.get_extra_args ~__context ~self)
+
+let refused_with ~self ~key f =
+  match f () with
+  | () ->
+      Alcotest.fail "the value was accepted"
+  | exception Api_errors.Server_error (code, params) -> (
+      Alcotest.(check string)
+        "the error" Api_errors.vgpu_extra_args_not_allowed code ;
+      match params with
+      | [vgpu; key'; _reason] ->
+          Alcotest.(check string) "the VGPU" (Ref.string_of self) vgpu ;
+          Alcotest.(check string) "the key" key key'
+      | _ ->
+          Alcotest.failf "the error has %d parameters, not 3"
+            (List.length params)
+    )
+
+(* Fault: a refused value is stored anyway, or refused with a borrowed code *)
+let test_set_refuses_and_keeps_the_old_value () =
+  let __context = Test_common.make_test_database () in
+  let self = make_vgpu ~__context ~extra_args:"disable_vnc=1" () in
+  List.iter
+    (fun (value, key) ->
+      refused_with ~self ~key (fun () ->
+          Xapi_vgpu.set_extra_args ~__context ~self ~value
+      ) ;
+      Alcotest.(check string)
+        "the old value stays" "disable_vnc=1"
+        (Db.VGPU.get_extra_args ~__context ~self)
+    )
+    [
+      ("disable_vnc=1,0", "0")
+    ; ("foo=bar", "foo")
+    ; ("mig-gpu-instance-id=3", "mig-gpu-instance-id")
+    ; (String.make (E.max_length + 1) 'a', "")
+    ]
+
 let test =
   [
     ("an empty value is accepted", `Quick, test_empty_is_accepted)
@@ -159,5 +212,10 @@ let test =
   ; ( "the GPU-instance id key is reserved"
     , `Quick
     , test_the_instance_id_key_is_reserved
+    )
+  ; ("set stores an allowed value", `Quick, test_set_stores_an_allowed_value)
+  ; ( "set refuses, keeping the old value"
+    , `Quick
+    , test_set_refuses_and_keeps_the_old_value
     )
   ]

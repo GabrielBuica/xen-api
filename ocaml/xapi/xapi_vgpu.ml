@@ -140,6 +140,31 @@ let destroy ~__context ~self =
 
 let atomic_set_resident_on ~__context ~self:_ ~value:_ = assert false
 
+let refuse_extra_args ~self refusal =
+  raise
+    Api_errors.(
+      Server_error
+        ( vgpu_extra_args_not_allowed
+        , [
+            Ref.string_of self
+          ; Vgpu_extra_args.key_of_refusal refusal
+          ; Vgpu_extra_args.string_of_refusal refusal
+          ]
+        )
+    )
+
+(* Refused here, when it is set, rather than when the VM starts: a value that
+   failed at the start would leave a VM that does not boot *)
+let set_extra_args ~__context ~self ~value =
+  match Vgpu_extra_args.parse value with
+  | Ok _ ->
+      Db.VGPU.set_extra_args ~__context ~self ~value
+  | Error refusal ->
+      warn "%s: refusing the extra_args of VGPU %s: %s" __FUNCTION__
+        (Ref.string_of self)
+        (Vgpu_extra_args.string_of_refusal refusal) ;
+      refuse_extra_args ~self refusal
+
 let copy ~__context ?(preserve_compatibility_metadata = true) ~vm vgpu =
   let all = Db.VGPU.get_record ~__context ~self:vgpu in
   let compatibility_metadata =

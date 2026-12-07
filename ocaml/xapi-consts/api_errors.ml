@@ -1520,6 +1520,8 @@ let gpu_partition_request_refused = add_error "GPU_PARTITION_REQUEST_REFUSED"
 let gpu_partition_operation_incomplete =
   add_error "GPU_PARTITION_OPERATION_INCOMPLETE"
 
+let vgpu_extra_args_not_allowed = add_error "VGPU_EXTRA_ARGS_NOT_ALLOWED"
+
 let host_driver_no_hardware = add_error "HOST_DRIVER_NO_HARDWARE"
 
 let tls_verification_not_enabled_in_pool =

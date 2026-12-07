@@ -6369,6 +6369,10 @@ functor
         Xapi_vm_lifecycle.update_allowed_operations ~__context ~self:vM ;
         vgpu
 
+      let set_extra_args ~__context ~self ~value =
+        info "VGPU.set_extra_args: VGPU = '%s'" (vgpu_uuid ~__context self) ;
+        Local.VGPU.set_extra_args ~__context ~self ~value
+
       let destroy ~__context ~self =
         info "VGPU.destroy: VGPU = '%s'" (vgpu_uuid ~__context self) ;
         let vm = Db.VGPU.get_VM ~__context ~self in
