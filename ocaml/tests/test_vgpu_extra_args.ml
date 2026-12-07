@@ -112,9 +112,20 @@ let test_an_empty_argument_is_refused () =
   check_parse "leading comma" (Error (E.Malformed "")) ",disable_vnc=1" ;
   check_parse "a lone comma" (Error (E.Malformed "")) ","
 
-(* Fault: whitespace around a key slips past the comparison *)
+(* Fault: whitespace around a key slips past the comparison, or the refusal
+   says that an allowed key is not allowed *)
 let test_whitespace_is_refused () =
-  check_parse "space" (Error (E.Unknown_key " disable_vnc")) " disable_vnc=1"
+  check_parse "space" (Error (E.Unknown_key " disable_vnc")) " disable_vnc=1" ;
+  Alcotest.(check bool)
+    "the words point at the space" true
+    (Astring.String.is_infix ~affix:"spaces"
+       (E.string_of_refusal (E.Unknown_key " disable_vnc"))
+    ) ;
+  Alcotest.(check bool)
+    "a key that is really unknown is not told about spaces" false
+    (Astring.String.is_infix ~affix:"spaces"
+       (E.string_of_refusal (E.Unknown_key " foo"))
+    )
 
 (* Fault: a key given twice reaches the daemon, which keeps one of them *)
 let test_a_duplicate_key_is_refused () =

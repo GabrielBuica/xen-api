@@ -107,6 +107,11 @@ let string_of_refusal = function
         "%s is set by the GPU partition that the VGPU is booked on, never in \
          extra_args"
         key
+  | Unknown_key key when List.mem_assoc (String.trim key) allowed ->
+      Printf.sprintf
+        "the key %S has spaces around it; arguments are key=value, separated \
+         by commas with no spaces"
+        key
   | Unknown_key key ->
       Printf.sprintf "the key %S is not allowed; the allowed keys are %s" key
         (String.concat ", " (List.map fst allowed))
