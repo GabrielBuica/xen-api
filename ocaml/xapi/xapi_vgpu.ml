@@ -165,6 +165,31 @@ let set_extra_args ~__context ~self ~value =
         (Vgpu_extra_args.string_of_refusal refusal) ;
       refuse_extra_args ~self refusal
 
+(* The extra_args stored before the allow-list existed are kept, and a start
+   still passes them on, so no VM stops booting; each one that the allow-list
+   would refuse is named in the log *)
+let stored_extra_args_not_allowed ~__context =
+  Db.VGPU.get_all_records ~__context
+  |> List.filter_map (fun (self, r) ->
+      match Vgpu_extra_args.parse r.API.vGPU_extra_args with
+      | Ok _ ->
+          None
+      | Error refusal ->
+          Some (self, refusal)
+  )
+
+let warn_on_stored_extra_args ~__context =
+  stored_extra_args_not_allowed ~__context
+  |> List.iter (fun (self, refusal) ->
+      warn
+        "%s: VGPU %s holds extra_args that can no longer be set: %s. They are \
+         still passed to the vGPU daemon; set them again to a value that is \
+         allowed"
+        __FUNCTION__
+        (Db.VGPU.get_uuid ~__context ~self)
+        (Vgpu_extra_args.string_of_refusal refusal)
+  )
+
 let copy ~__context ?(preserve_compatibility_metadata = true) ~vm vgpu =
   let all = Db.VGPU.get_record ~__context ~self:vgpu in
   let compatibility_metadata =

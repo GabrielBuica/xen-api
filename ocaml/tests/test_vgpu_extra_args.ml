@@ -12,8 +12,8 @@
  * GNU Lesser General Public License for more details.
  *)
 
-(* The allow-list of a VGPU's extra_args: the parser, and the refusal when they
-   are set.
+(* The allow-list of a VGPU's extra_args: the parser, the refusal when they are
+   set, and what becomes of values stored before the allow-list existed.
 
    The comment above a case names a fault that compiles and turns the case
    red. *)
@@ -183,6 +183,35 @@ let test_set_refuses_and_keeps_the_old_value () =
     ; (String.make (E.max_length + 1) 'a', "")
     ]
 
+(* {2 Values stored before the allow-list} *)
+
+(* Fault: a value already stored is refused at the start, so the VM does not
+   boot; or it is dropped *)
+let test_a_stored_value_still_starts () =
+  let __context = Test_common.make_test_database () in
+  Alcotest.(check string)
+    "passed on as it is" "foo=bar"
+    (Xapi_gpu_partition.start_extra_args ~__context ~scheduled:Ref.null
+       ~extra_args:"foo=bar"
+    )
+
+(* Fault: the VGPUs the allow-list would refuse are not all found, or good
+   ones are reported *)
+let test_stored_values_not_allowed_are_found () =
+  let __context = Test_common.make_test_database () in
+  let _ok = make_vgpu ~__context ~extra_args:"disable_vnc=1" () in
+  let _empty = make_vgpu ~__context () in
+  let bad = make_vgpu ~__context ~extra_args:"foo=bar" () in
+  let found = Xapi_vgpu.stored_extra_args_not_allowed ~__context in
+  Alcotest.(check (list (pair (Alcotest_comparators.ref ()) refusal)))
+    "only the refused one"
+    [(bad, E.Unknown_key "foo")]
+    found ;
+  Xapi_vgpu.warn_on_stored_extra_args ~__context ;
+  Alcotest.(check string)
+    "and it is left as it is" "foo=bar"
+    (Db.VGPU.get_extra_args ~__context ~self:bad)
+
 let test =
   [
     ("an empty value is accepted", `Quick, test_empty_is_accepted)
@@ -217,5 +246,10 @@ let test =
   ; ( "set refuses, keeping the old value"
     , `Quick
     , test_set_refuses_and_keeps_the_old_value
+    )
+  ; ("a stored value still starts", `Quick, test_a_stored_value_still_starts)
+  ; ( "stored values not allowed are found"
+    , `Quick
+    , test_stored_values_not_allowed_are_found
     )
   ]

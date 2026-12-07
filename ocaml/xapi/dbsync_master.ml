@@ -380,4 +380,7 @@ let update_env __context =
   (* Update the SM plugin table *)
   if !Xapi_globs.create_tools_sr then create_tools_sr_noexn __context ;
   ensure_vm_metrics_records_exist_noexn __context ;
-  update_pool_recommendations_noexn ~__context
+  update_pool_recommendations_noexn ~__context ;
+  Helpers.log_exn_continue "warning on the stored VGPU extra_args"
+    (fun () -> Xapi_vgpu.warn_on_stored_extra_args ~__context)
+    ()

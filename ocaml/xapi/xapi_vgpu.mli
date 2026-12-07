@@ -38,6 +38,15 @@ val set_extra_args :
 (** Set the VGPU's [extra_args], or refuse with VGPU_EXTRA_ARGS_NOT_ALLOWED a
     value that {!Vgpu_extra_args.parse} refuses. *)
 
+val stored_extra_args_not_allowed :
+  __context:Context.t -> ([`VGPU] Ref.t * Vgpu_extra_args.refusal) list
+(** The VGPUs whose stored [extra_args] the allow-list refuses, each with the
+    reason: values set before the allow-list existed. *)
+
+val warn_on_stored_extra_args : __context:Context.t -> unit
+(** Log a warning for each of {!stored_extra_args_not_allowed}. The values are
+    left as they are. *)
+
 val copy :
      __context:Context.t
   -> ?preserve_compatibility_metadata:bool
