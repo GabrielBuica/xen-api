@@ -1987,6 +1987,8 @@ module Xenopsd_metadata = struct
           )
     )
 
+  let push_now ~__context ~self = update ~__context ~self ()
+
   (* The receiving xenopsd builds a moving VM's vGPUs from the metadata this
      host stored, with only their PCI addresses mapped, so the destination's
      GPU-instance ids are the ones pushed here last. A refresh on an event on
@@ -1995,8 +1997,6 @@ module Xenopsd_metadata = struct
      booked instance's id from this pool's database, to another pool with
      the ids that pool booked. A VM none of whose vGPUs holds a partition,
      here or at the destination, is not touched *)
-  let push_now ~__context ~self = update ~__context ~self ()
-
   let refresh_before_move ~push ~__context ~self ~booked_elsewhere =
     let holds_partition vgpu =
       Db.VGPU.get_scheduled_to_be_resident_on_partition ~__context ~self:vgpu
