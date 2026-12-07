@@ -1007,6 +1007,7 @@ module MD = struct
     let extra_args =
       Xapi_gpu_partition.start_extra_args ~__context
         ~scheduled:vgpu.Db_actions.vGPU_scheduled_to_be_resident_on_partition
+        ~resident:vgpu.Db_actions.vGPU_resident_on_partition
         ~extra_args:vgpu.Db_actions.vGPU_extra_args
     in
     let implementation =
