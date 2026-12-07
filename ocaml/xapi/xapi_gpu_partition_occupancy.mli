@@ -45,6 +45,7 @@ val instances :
      __context:Context.t
   -> pgpu:API.ref_PGPU
   -> ?pre_allocated:API.ref_VGPU list
+  -> ?placing:API.ref_VGPU
   -> request
   -> (instance * API.ref_GPU_partition) list
 (** The partitions of [pgpu] that serve [request], each with its occupancy, in
@@ -58,6 +59,12 @@ val instances :
     [pre_allocated] (vGPUs a dry run has placed on [pgpu] but not booked) takes
     the slot the chooser would give it, in turn.
 
+    [placing] is the vGPU a partition is being chosen for. The GPU already
+    holds it as scheduled, at the card level, with no partition yet: that
+    reservation is what the choice is for, so it takes no slot. Every other
+    binding of it counts, its resident one included, so a vGPU moving between
+    two partitions of one GPU needs a second one.
+
     Empty when one of those vGPUs cannot be placed: its type cannot be counted,
     or no partition is left for it. {!geometry} then says why. *)
 
@@ -65,6 +72,7 @@ val geometry :
      __context:Context.t
   -> pgpu:API.ref_PGPU
   -> ?pre_allocated:API.ref_VGPU list
+  -> ?placing:API.ref_VGPU
   -> request
   -> (int64, API.ref_VGPU_type) Gpu.Gpu_capacity.geometry
 (** The GPU as {!Gpu.Gpu_capacity.free_slots} counts it, by its stored

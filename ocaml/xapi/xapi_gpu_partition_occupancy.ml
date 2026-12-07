@@ -102,8 +102,10 @@ let present_rows ~__context ~pgpu =
   )
 
 (* The vGPUs the GPU holds, resident then scheduled, with no binding of the
-   same kind to one of [rows]: what a row's occupants do not show *)
-let unbound_holders ~__context ~pgpu rows =
+   same kind to one of [rows]: what a row's occupants do not show. The card's
+   reservation of [placing] is the one a partition is being chosen for, so it
+   is left out; its resident one, if any, is not *)
+let unbound_holders ~__context ~pgpu ?placing rows =
   let on_a_row partition =
     List.exists (fun row -> Ref.compare row.partition partition = 0) rows
   in
@@ -117,6 +119,13 @@ let unbound_holders ~__context ~pgpu rows =
     Db.VGPU.get_refs_where ~__context
       ~expr:
         (Eq (Field "scheduled_to_be_resident_on", Literal (Ref.string_of pgpu)))
+    |> List.filter (fun self ->
+        match placing with
+        | Some placing ->
+            Ref.compare self placing <> 0
+        | None ->
+            true
+    )
   in
   unbound Db.VGPU.get_resident_on_partition resident
   @ unbound Db.VGPU.get_scheduled_to_be_resident_on_partition scheduled
@@ -194,7 +203,7 @@ let place ~__context ~how rows vgpu =
 
 (* The GPU's present rows with every vGPU it holds placed, or why a vGPU
    cannot be *)
-let placed_rows ~__context ~pgpu ~pre_allocated =
+let placed_rows ~__context ~pgpu ?placing ~pre_allocated () =
   let ( let* ) = Result.bind in
   let rows = present_rows ~__context ~pgpu in
   let place how rows vgpus =
@@ -205,7 +214,9 @@ let placed_rows ~__context ~pgpu ~pre_allocated =
       )
       (Ok rows) vgpus
   in
-  let* rows = place Whole rows (unbound_holders ~__context ~pgpu rows) in
+  let* rows =
+    place Whole rows (unbound_holders ~__context ~pgpu ?placing rows)
+  in
   place Best_fit rows pre_allocated
 
 let instances_of (request : request) rows =
@@ -221,8 +232,8 @@ let instances_of (request : request) rows =
       )
   )
 
-let instances ~__context ~pgpu ?(pre_allocated = []) request =
-  match placed_rows ~__context ~pgpu ~pre_allocated with
+let instances ~__context ~pgpu ?(pre_allocated = []) ?placing request =
+  match placed_rows ~__context ~pgpu ?placing ~pre_allocated () with
   | Ok rows ->
       instances_of request rows
   | Error why ->
@@ -230,10 +241,10 @@ let instances ~__context ~pgpu ?(pre_allocated = []) request =
         (Ref.string_of pgpu) why ;
       []
 
-let geometry ~__context ~pgpu ?(pre_allocated = []) request =
+let geometry ~__context ~pgpu ?(pre_allocated = []) ?placing request =
   match Db.PGPU.get_partition_mode ~__context ~self:pgpu with
   | `enabled -> (
-    match placed_rows ~__context ~pgpu ~pre_allocated with
+    match placed_rows ~__context ~pgpu ?placing ~pre_allocated () with
     | Ok rows ->
         Capacity.Partitions (instances_of request rows |> List.map fst)
     | Error why ->
