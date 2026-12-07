@@ -127,6 +127,20 @@ let test_a_type_reason_comes_first () =
   check_capacity ~__context "a stuck card where the type is not enabled"
     "Type_not_enabled" pgpu k100
 
+(* A stuck card is divided, as a stuck verdict needs MIG on, and a divided
+   card takes no time-sliced type, stuck or not. Fault: the health is
+   checked before the arm's own reasons, so the card is reported as stuck,
+   which outranks every other card's reason, and a reset would not let it
+   take the type *)
+let test_a_divided_card_refuses_a_time_sliced_type_first () =
+  let __context, _, _, pgpu = one_card () in
+  Db.PGPU.set_partition_mode ~__context ~self:pgpu ~value:`enabled ;
+  check_capacity ~__context "a divided card that is not stuck"
+    "Insufficient_capacity" pgpu k100 ;
+  stuck ~__context pgpu ;
+  check_capacity ~__context "a divided card that is stuck"
+    "Insufficient_capacity" pgpu k100
+
 (* Fault: the check sits in one arm only, so a whole card passed through
    still lands on a stuck card *)
 let test_passthrough_of_a_stuck_card_is_refused () =
@@ -402,6 +416,10 @@ let test =
     )
   ; ("a full card that is stuck is stuck", `Quick, test_full_and_stuck_is_stuck)
   ; ("a type's reason comes first", `Quick, test_a_type_reason_comes_first)
+  ; ( "a divided card refuses a time-sliced type first"
+    , `Quick
+    , test_a_divided_card_refuses_a_time_sliced_type_first
+    )
   ; ( "a stuck card is not passed through"
     , `Quick
     , test_passthrough_of_a_stuck_card_is_refused
