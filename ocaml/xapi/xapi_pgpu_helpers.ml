@@ -147,6 +147,17 @@ let assert_no_resident_VGPUs_of_type ~__context ~self ~vgpu_type =
            (Api_errors.pgpu_in_use_by_vm, List.map Ref.string_of vms)
         )
 
+(* A GPU found stuck takes no VGPU, whatever room it shows: the room is what
+   is left of a GPU that can no longer serve it. Only a confirmed stuck
+   verdict sets [requires_reset]; a GPU whose health is not known has it
+   unset, and is counted as before. See Xapi_gpu_health for who sets it and
+   for how long it counts. *)
+let check_not_stuck ~__context ~self =
+  if Db.PGPU.get_requires_reset ~__context ~self then
+    Error (Vgpu_refusal.Requires_reset {pgpu= Ref.string_of self})
+  else
+    Ok ()
+
 let no_room ~self ~vgpu_type =
   Vgpu_refusal.Insufficient_capacity
     {pgpu= Ref.string_of self; vgpu_type= Ref.string_of vgpu_type}
@@ -266,6 +277,10 @@ let whole_card_excluded ~__context ~self =
    with it: Import raises it only when no other PGPU fits, and never for
    Division_by_zero.
 
+   A GPU that cannot take the type at all says so first. A GPU that can, but
+   is stuck, is refused for that, before its room is counted, so that a stuck
+   GPU is never reported as full, nor counted as having room.
+
    Three arms, chosen by the type, then by the GPU's stored partition mode:
    a whole GPU passed through, a partition-backed type counted from the GPU's
    partitions, and a time-sliced type counted as before. The first and the last
@@ -276,6 +291,7 @@ let get_remaining_capacity_internal ~__context ~self ~vgpu_type
     ~pre_allocate_list =
   try
     let* () = check_VGPU_type_allowed ~__context ~self ~vgpu_type in
+    let* () = check_not_stuck ~__context ~self in
     let convert_capacity capacity =
       if capacity > 0L then
         Ok capacity
