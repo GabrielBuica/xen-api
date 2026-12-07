@@ -26,6 +26,7 @@ type t =
     }
   | Type_definition_unavailable of {vgpu_type: string}
   | Insufficient_capacity of {pgpu: string; vgpu_type: string}
+  | Requires_reset of {pgpu: string}
   | Group_contains_no_pgpus of {gpu_group: string}
   | Unexpected of exn
 
@@ -49,6 +50,8 @@ let to_api_error = function
   | Insufficient_capacity {pgpu; vgpu_type} ->
       Api_errors.Server_error
         (Api_errors.pgpu_insufficient_capacity_for_vgpu, [pgpu; vgpu_type])
+  | Requires_reset {pgpu} ->
+      Api_errors.Server_error (Api_errors.pgpu_requires_reset, [pgpu])
   | Group_contains_no_pgpus {gpu_group} ->
       Api_errors.Server_error
         (Api_errors.gpu_group_contains_no_pgpus, [gpu_group])
@@ -77,6 +80,8 @@ let describe = function
   | Insufficient_capacity {pgpu; vgpu_type} ->
       Printf.sprintf "PGPU %s has insufficient capacity for a VGPU of type %s"
         pgpu vgpu_type
+  | Requires_reset {pgpu} ->
+      Printf.sprintf "PGPU %s has stopped serving work and needs a reset" pgpu
   | Group_contains_no_pgpus {gpu_group} ->
       Printf.sprintf "GPU group %s contains no PGPUs" gpu_group
   | Unexpected e ->
@@ -95,6 +100,8 @@ let to_string r =
    PGPU's type conflict, and the operator was sent to look for capacity.
    The rationale for each slot is in the .mli. *)
 let rank = function
+  | Requires_reset _ ->
+      7
   | Type_incompatible_with_running _ ->
       6
   | Type_not_enabled _ ->

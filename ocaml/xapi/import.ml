@@ -318,6 +318,8 @@ let assert_can_live_import_vgpu ~__context vgpu_record =
     with
     | Ok _ ->
         `Fits
+    | Error (Vgpu_refusal.Requires_reset _ as r) ->
+        `Stuck r
     | Error
         ( Vgpu_refusal.Type_not_supported _
         | Type_not_enabled _
@@ -334,7 +336,8 @@ let assert_can_live_import_vgpu ~__context vgpu_record =
      database returns them in: one PGPU that fits is enough, and a failure
      on another is only logged. With none that fits, a type whose definition
      has not been read is reported first, since it is a fact about the type,
-     not about one PGPU; otherwise the first failure is raised. A PGPU that
+     not about one PGPU; otherwise the first failure is raised, else a PGPU's
+     being stuck, which says more than that no PGPU has room. A PGPU that
      does not list the type refuses it as unsupported before its size is
      read, and that is no room. *)
   let outcomes = List.map (fun pgpu -> (pgpu, check pgpu)) local_pgpus in
@@ -343,7 +346,7 @@ let assert_can_live_import_vgpu ~__context vgpu_record =
       (function
         | pgpu, `Failed e ->
             Some (pgpu, e)
-        | _, (`Fits | `Refused | `Undefined _) ->
+        | _, (`Fits | `Refused | `Undefined _ | `Stuck _) ->
             None
         )
       outcomes
@@ -368,17 +371,31 @@ let assert_can_live_import_vgpu ~__context vgpu_record =
       raise (Vgpu_refusal.to_api_error r)
   | false, [], (_, e) :: _ ->
       raise e
-  | false, [], [] ->
-      raise
-        Api_errors.(
-          Server_error
-            ( vm_requires_gpu
-            , [
-                Ref.string_of vgpu_record.API.vGPU_VM
-              ; Ref.string_of vgpu_record.API.vGPU_GPU_group
-              ]
-            )
-        )
+  | false, [], [] -> (
+    match
+      List.find_map
+        (function
+          | _, `Stuck r ->
+              Some r
+          | _, (`Fits | `Refused | `Undefined _ | `Failed _) ->
+              None
+          )
+        outcomes
+    with
+    | Some r ->
+        raise (Vgpu_refusal.to_api_error r)
+    | None ->
+        raise
+          Api_errors.(
+            Server_error
+              ( vm_requires_gpu
+              , [
+                  Ref.string_of vgpu_record.API.vGPU_VM
+                ; Ref.string_of vgpu_record.API.vGPU_GPU_group
+                ]
+              )
+          )
+  )
 
 (* The signature for a set of functions which we must provide to be able to import an object type. *)
 module type HandlerTools = sig
