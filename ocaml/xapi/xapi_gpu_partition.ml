@@ -1026,7 +1026,7 @@ let apply ~__context ~self ?choose transition =
 
 (* The argument that tells the vGPU daemon which GPU instance to use; the vGPU
    daemon refuses a start whose id is not the instance's own *)
-let instance_id_key = "mig-gpu-instance-id"
+let instance_id_key = Vgpu_extra_args.instance_id_key
 
 let is_instance_id_argument arg =
   String.starts_with ~prefix:(instance_id_key ^ "=") arg
