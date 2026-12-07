@@ -39,7 +39,7 @@ val holdings :
 
     How long it counts: until the card's host writes it again, with no clock.
     It is cleared when xapi starts on the card's host, since the card may
-    have been reset meanwhile, and a reboot resets it, and before xapi
+    have been reset meanwhile, and a reboot resets it, and after xapi
     changes the card's MIG mode, which renumbers its GPU instances. So a card
     reset by hand outside xapi stays refused until the next verdict, or the
     next start of xapi on its host. A time limit is not used: nothing reads
@@ -61,6 +61,17 @@ val record :
 
 val forget : __context:Context.t -> card:API.ref_PGPU -> why:string -> unit
 (** Clears [card]'s [requires_reset], logging [why] if it was set *)
+
+val forget_after_mode_change :
+     __context:Context.t
+  -> card:API.ref_PGPU
+  -> Gpu_partition_probe.mode_outcome
+  -> unit
+(** Clears [card]'s [requires_reset] after xapi's MIG mode command on it, when
+    the command changed the mode, or may have ([Mode_set], [Mode_unknown]).
+    Kept when it changed nothing ([Mode_already], [Mode_refused],
+    [Mode_instances_present]), or when the change waits for a reset
+    ([Mode_pending]): the GPU instances the verdicts named are still there *)
 
 val forget_at_start : __context:Context.t -> host:API.ref_host -> unit
 (** Clears [requires_reset] on every card of [host]: xapi's start on the host *)

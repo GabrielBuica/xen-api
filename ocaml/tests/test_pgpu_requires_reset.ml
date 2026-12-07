@@ -360,11 +360,11 @@ let test_forgotten_at_start () =
   check_capacity ~__context "this host's card is placed on again" "Ok 8" pgpu
     k100
 
-(* Fault: xapi changes a card's MIG mode and keeps a verdict taken of the
-   GPU instances that the change removes. The change is refused here, as
-   the start's GPU sync has not run, and the verdict is forgotten before
-   it *)
-let test_forgotten_before_a_mode_change () =
+(* Fault: xapi forgets the verdict before it knows whether the mode
+   changed, so a refused change puts a card that is still stuck back into
+   service. The change is refused here, as the start's GPU sync has not
+   run *)
+let test_kept_after_a_refused_mode_change () =
   let __context = Test_common.make_test_database () in
   let host = Helpers.get_localhost ~__context in
   let pCI =
@@ -396,8 +396,35 @@ let test_forgotten_before_a_mode_change () =
       Alcotest.fail "the mode change was expected to be refused"
   ) ;
   Alcotest.(check bool)
-    "requires_reset" false
+    "requires_reset" true
     (Db.PGPU.get_requires_reset ~__context ~self:card)
+
+(* Fault: a verdict taken of GPU instances that a mode change removed is
+   kept, so the card is refused after it was divided again; or it is
+   forgotten after a command that changed nothing *)
+let test_forgotten_after_a_mode_change () =
+  let module P = Gpu_partition_probe in
+  let cases =
+    [
+      ("set", P.Mode_set None, false)
+    ; ("unknown", P.Mode_unknown "no answer", false)
+    ; ("already", P.Mode_already None, true)
+    ; ("refused", P.Mode_refused (P.Lock_refused "shut"), true)
+    ; ("instances present", P.Mode_instances_present "gi 1", true)
+    ; ("pending a reset", P.Mode_pending "at the next reset", true)
+    ]
+  in
+  List.iter
+    (fun (name, outcome, kept) ->
+      let __context, _, _, pgpu = one_card () in
+      stuck ~__context pgpu ;
+      Xapi_gpu_health.forget_after_mode_change ~__context ~card:pgpu outcome ;
+      Alcotest.(check bool)
+        (Printf.sprintf "requires_reset after %s" name)
+        kept
+        (Db.PGPU.get_requires_reset ~__context ~self:pgpu)
+    )
+    cases
 
 let test =
   [
@@ -466,8 +493,12 @@ let test =
     , test_import_to_a_full_card_is_generic
     )
   ; ("the verdict is forgotten at xapi's start", `Quick, test_forgotten_at_start)
-  ; ( "the verdict is forgotten before a MIG mode change"
+  ; ( "the verdict is kept after a refused MIG mode change"
     , `Quick
-    , test_forgotten_before_a_mode_change
+    , test_kept_after_a_refused_mode_change
+    )
+  ; ( "the verdict is forgotten after a MIG mode change"
+    , `Quick
+    , test_forgotten_after_a_mode_change
     )
   ]

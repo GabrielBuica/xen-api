@@ -112,6 +112,16 @@ let record ~__context ~card ~apart first second =
 let forget ~__context ~card ~why =
   set_requires_reset ~__context ~card false ~why
 
+let forget_after_mode_change ~__context ~card
+    (outcome : Gpu_partition_probe.mode_outcome) =
+  match outcome with
+  | Mode_set _ | Mode_unknown _ ->
+      forget ~__context ~card
+        ~why:"xapi has changed the card's MIG mode, or may have"
+  | Mode_already _ | Mode_refused _ | Mode_instances_present _ | Mode_pending _
+    ->
+      ()
+
 let forget_at_start ~__context ~host =
   Db.Host.get_PGPUs ~__context ~self:host
   |> List.iter (fun card ->
