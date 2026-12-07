@@ -279,24 +279,21 @@ module NvidiaTest = struct
         ]
   end)
 
+  module ModelNameIo = struct
+    type input_t = string option * int (* PCI-id name * subsystem id *)
+
+    type output_t = string
+
+    let string_of_input_t (name, vsubdev_id) =
+      Printf.sprintf "(%s, %04x)"
+        (match name with Some n -> Printf.sprintf "Some %S" n | None -> "None")
+        vsubdev_id
+
+    let string_of_output_t x = x
+  end
+
   module ModelName = Generic.MakeStateless (struct
-    module Io = struct
-      type input_t = string option * int (* PCI-id name * subsystem id *)
-
-      type output_t = string
-
-      let string_of_input_t (name, vsubdev_id) =
-        Printf.sprintf "(%s, %04x)"
-          ( match name with
-          | Some n ->
-              Printf.sprintf "Some %S" n
-          | None ->
-              "None"
-          )
-          vsubdev_id
-
-      let string_of_output_t x = x
-    end
+    module Io = ModelNameIo
 
     let transform (pci_name, vsubdev_id) =
       Vendor_nvidia.model_name_of ~vsubdev_id ~type_name:"TYPE FOO1" pci_name
@@ -320,6 +317,26 @@ module NvidiaTest = struct
         ; (* ... padded to four digits *)
           ((Some "Device 21F8", 0x21f8), "Device 21F8")
           (* libpci never gives upper-case hex: such a name is kept *)
+        ]
+  end)
+
+  (* A configuration file that gives a type an empty name replaces nothing *)
+  module ModelNameEmptyInFile = Generic.MakeStateless (struct
+    module Io = ModelNameIo
+
+    let transform (pci_name, vsubdev_id) =
+      Vendor_nvidia.model_name_of ~vsubdev_id ~type_name:"" pci_name
+
+    let tests =
+      `QuickAndAutoDocumented
+        [
+          ((Some "GRID M60-8Q", 0x115e), "GRID M60-8Q")
+        ; (* The PCI-id database's name *)
+          ((Some "Device 2160", 0x2160), "Device 2160")
+        ; (* libpci's placeholder stays, rather than an empty name *)
+          ((Some "", 0x2160), "")
+        ; (* No name from either *)
+          ((None, 0x2160), "") (* No name from either *)
         ]
   end)
 end
@@ -1200,6 +1217,7 @@ let tests =
       , NvidiaTest.HostDriverMultipleVgpuSupport.tests
       )
     ; ("_nvidia_model_name", NvidiaTest.ModelName.tests)
+    ; ("_nvidia_model_name_empty_in_file", NvidiaTest.ModelNameEmptyInFile.tests)
     ; ("_intel_read_whitelist_line", IntelTest.ReadWhitelistLine.tests)
     ; ("_intel_read_whitelist", IntelTest.ReadWhitelist.tests)
     ; ("_mxgpu_read_whitelist_line", AMDTest.ReadWhitelistLine.tests)

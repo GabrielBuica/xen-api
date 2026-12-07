@@ -887,15 +887,20 @@ module Vendor_nvidia = struct
      subsystem id. A type that the database does not list, such as a
      MIG-backed type that the driver's PCI-id file leaves out, would show as
      libpci's placeholder "Device <subsystem id>", or as no name, so it
-     takes the name that the vGPU configuration file gives it instead *)
+     takes the name that the vGPU configuration file gives it instead. An
+     empty name from the file replaces nothing: the type then shows what the
+     lookup gave, as it did before the file's name was used *)
   let model_name_of ~vsubdev_id ~type_name = function
     | Some name
       when name <> "" && name <> Printf.sprintf "Device %04x" vsubdev_id ->
         name
-    | Some _ | None ->
+    | (Some _ | None) when type_name <> "" ->
         debug "Pci.lookup_subsystem_device_name: no name for %04x, using %S"
           vsubdev_id type_name ;
         type_name
+    | pci_name ->
+        debug "Pci.lookup_subsystem_device_name: no name for %04x" vsubdev_id ;
+        Option.value ~default:"" pci_name
 
   let vgpu_type_of_conf pci_access vendor_name _ conf =
     let open Identifier in

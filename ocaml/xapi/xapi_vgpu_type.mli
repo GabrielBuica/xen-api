@@ -161,7 +161,7 @@ module Vendor_nvidia : sig
       type with subsystem id [vsubdev_id]: [pci_name], the PCI-id database's
       name for it, unless the database gives none, an empty one, or libpci's
       placeholder ["Device <vsubdev_id>"]; then [type_name], the name that the
-      configuration file gives the type. *)
+      configuration file gives the type, if that is not empty. *)
 end
 
 (** Intel's GVT-g vGPU types, read from a whitelist file. *)
