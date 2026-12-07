@@ -2288,8 +2288,9 @@ let _ =
   error Api_errors.vgpu_extra_args_not_allowed ["vgpu"; "key"; "reason"]
     ~doc:
       "The vGPU's extra arguments were not set, because one of them is not \
-       allowed. The key names the argument that was refused (it is empty when \
-       the whole value is too long), and the reason says why in words."
+       allowed. The key names the argument that was refused; it is empty when \
+       the whole value is too long or when an argument is empty, as after a \
+       stray comma. The reason says why in words."
     () ;
 
   error Api_errors.gpu_partitioning_status_not_reported ["hosts"]
