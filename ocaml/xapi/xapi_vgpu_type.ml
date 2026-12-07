@@ -522,6 +522,7 @@ module Vendor_nvidia = struct
     ; max_y: int64
     ; file_path: string
     ; type_id: string
+    ; type_name: string
     ; compatible_model_names_in_vm: string list
     ; compatible_model_names_on_pgpu: string list
     ; partition_slices: int64 option  (** <gpuInstanceSize> *)
@@ -850,6 +851,7 @@ module Vendor_nvidia = struct
             ; max_y
             ; file_path
             ; type_id
+            ; type_name= name
             ; compatible_model_names_in_vm
             ; compatible_model_names_on_pgpu
             ; partition_slices
@@ -881,23 +883,30 @@ module Vendor_nvidia = struct
         (Printexc.get_backtrace ()) ;
       []
 
+  (* The name shown for a vGPU type is the PCI-id database's name for its
+     subsystem id. A type that the database does not list, such as a
+     MIG-backed type that the driver's PCI-id file leaves out, would show as
+     libpci's placeholder "Device <subsystem id>", or as no name, so it
+     takes the name that the vGPU configuration file gives it instead *)
+  let model_name_of ~vsubdev_id ~type_name = function
+    | Some name
+      when name <> "" && name <> Printf.sprintf "Device %04x" vsubdev_id ->
+        name
+    | Some _ | None ->
+        debug "Pci.lookup_subsystem_device_name: no name for %04x, using %S"
+          vsubdev_id type_name ;
+        type_name
+
   let vgpu_type_of_conf pci_access vendor_name _ conf =
     let open Identifier in
     debug
       "Pci.lookup_subsystem_device_name: vendor=%04x device=%04x subdev=%04x"
       vendor_id conf.identifier.vdev_id conf.identifier.vsubdev_id ;
-    let default v =
-      match v with
-      | Some v ->
-          v
-      | None ->
-          debug "Pci.lookup_subsystem_device_name: empty string" ;
-          ""
-    in
     let model_name =
       Pci.lookup_subsystem_device_name pci_access vendor_id
         conf.identifier.vdev_id vendor_id conf.identifier.vsubdev_id
-      |> default
+      |> model_name_of ~vsubdev_id:conf.identifier.vsubdev_id
+           ~type_name:conf.type_name
     in
     Some
       {

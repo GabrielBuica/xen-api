@@ -135,6 +135,7 @@ module Vendor_nvidia : sig
     ; max_y: int64
     ; file_path: string
     ; type_id: string
+    ; type_name: string  (** the name that the configuration file gives *)
     ; compatible_model_names_in_vm: string list
     ; compatible_model_names_on_pgpu: string list
     ; partition_slices: int64 option
@@ -153,6 +154,14 @@ module Vendor_nvidia : sig
   val read_whitelist : whitelist:string -> id:gpu -> vgpu_conf list
   (** [read_whitelist ~whitelist ~id] is the types that the file [whitelist]
       gives for the GPU [id]; none if the file cannot be read. *)
+
+  val model_name_of :
+    vsubdev_id:int -> type_name:string -> string option -> string
+  (** [model_name_of ~vsubdev_id ~type_name pci_name] is the model name of a
+      type with subsystem id [vsubdev_id]: [pci_name], the PCI-id database's
+      name for it, unless the database gives none, an empty one, or libpci's
+      placeholder ["Device <vsubdev_id>"]; then [type_name], the name that the
+      configuration file gives the type. *)
 end
 
 (** Intel's GVT-g vGPU types, read from a whitelist file. *)
