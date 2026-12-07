@@ -151,6 +151,8 @@ let failure_type = function
       "drain_partly"
   | C.Rows_not_restored _ ->
       "rows_not_restored"
+  | C.Unsatisfiable _ ->
+      "unsatisfiable"
   | C.Vfs_not_enabled _ ->
       "vfs_not_enabled"
 
