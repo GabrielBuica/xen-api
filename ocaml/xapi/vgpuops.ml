@@ -94,8 +94,29 @@ let fail_creation ?(refusals = []) vm vgpu =
           )
   )
 
+(* The line logged when admission found room on [pgpu] but no partition of
+   it was booked: the placement policy found none, or picked one that could
+   not be bound to [pgpu]. The refusal is still VM_REQUIRES_VGPU, which names
+   neither the card nor the profile. [vgpu_type] is the type admission
+   counted. *)
+let no_free_partition_line ~__context vm vgpu vgpu_type pgpu =
+  let profile =
+    try
+      Int64.to_string
+        (Db.VGPU_type.get_partition_profile_id ~__context ~self:vgpu_type)
+    with Db_exn.DBCache_NotFound _ -> "unknown"
+  in
+  Printf.sprintf
+    "VM %s: no free partition booked for VGPU %s of type %s (partition profile \
+     %s) on PGPU %s: the placement policy found none, or picked one that could \
+     not be bound to this GPU"
+    (Ref.string_of vm)
+    (Ref.string_of vgpu.vgpu_ref)
+    (Ref.string_of vgpu_type) profile (Ref.string_of pgpu)
+
 let allocate_vgpu_to_gpu ?(dry_run = false) ?(pre_allocate_list = [])
-    ?(placement = Xapi_gpu_partition.Unplaced) ~__context vm host vgpu =
+    ?(placement = Xapi_gpu_partition.Unplaced)
+    ?(log = fun line -> info "%s" line) ~__context vm host vgpu =
   (* Get all pGPU from the host *)
   let available_pgpus = Db.Host.get_PGPUs ~__context ~self:host in
   (* Get all pGPU from the required groups *)
@@ -169,11 +190,18 @@ let allocate_vgpu_to_gpu ?(dry_run = false) ?(pre_allocate_list = [])
          placement policy finds none gives way to the next one, in the same
          order. Admission counts partitions with the policy's own reader, so
          this is not expected to happen. *)
-      let rec book = function
+      (* [tried] are the PGPUs on which no partition was booked, each named
+         in a line when every one of them refused *)
+      let rec book tried = function
         | [] ->
             (* Refused before anything is released: a VGPU being moved still
                holds its source partition, and the caller's clear_reservations
                drops the card-level reservation made below. *)
+            List.iter
+              (fun pgpu ->
+                log (no_free_partition_line ~__context vm vgpu vgpu_type pgpu)
+              )
+              (List.rev tried) ;
             fail_creation vm vgpu
         | pgpu :: rest -> (
             Db.VGPU.set_scheduled_to_be_resident_on ~__context
@@ -195,10 +223,10 @@ let allocate_vgpu_to_gpu ?(dry_run = false) ?(pre_allocate_list = [])
                   (Ref.string_of vm)
                   (Ref.string_of vgpu.vgpu_ref)
                   (Ref.string_of pgpu) (List.length rest) ;
-                book rest
+                book (pgpu :: tried) rest
           )
       in
-      book candidates
+      book [] candidates
 
 (* Take a PCI device and assign it to the VM *)
 let add_pcis_to_vm ~__context _host vm vgpu pci =

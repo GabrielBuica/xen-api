@@ -163,43 +163,106 @@ let skip ~self ~vgpu_type fmt =
     )
     fmt
 
-(* The free slots of a divided GPU, counted from its partitions. The VGPUs a
-   dry run has placed on this GPU are given slots first. *)
-let partition_capacity ~__context ~self ~vgpu_type ~pre_allocated ?placing ?kept
+(* Why a divided GPU has no free slot for the type: it has no partition of
+   the type's profile, or every one of them is taken, by vGPUs of another type
+   or by as many vGPUs of the type as a partition holds. The words "no free
+   partition" are the same as where a reservation finds none. *)
+let no_free_partition (request : Xapi_gpu_partition_occupancy.request)
+    (instances : Xapi_gpu_partition_occupancy.instance list) =
+  let open Gpu.Gpu_capacity in
+  let ours =
+    List.filter
+      (fun (i : Xapi_gpu_partition_occupancy.instance) ->
+        i.profile = request.profile
+      )
+      instances
+  in
+  let count p = List.length (List.filter p ours) in
+  let held_by_another_type =
+    count (fun i ->
+        match i.occupancy with
+        | Bound {vgpu_type; _} ->
+            vgpu_type <> request.vgpu_type
+        | Empty ->
+            false
+    )
+  in
+  let full =
+    count (fun i ->
+        match i.occupancy with
+        | Bound {vgpu_type; occupants} ->
+            vgpu_type = request.vgpu_type && occupants >= request.weight
+        | Empty ->
+            false
+    )
+  in
+  match ours with
+  | [] ->
+      Printf.sprintf
+        "no free partition: the GPU has no partition of profile %Ld"
+        request.profile
+  | _ ->
+      Printf.sprintf
+        "no free partition: the GPU's %d partitions of profile %Ld are all \
+         taken (held by another type: %d, full: %d)"
+        (List.length ours) request.profile held_by_another_type full
+
+(* The free slots of a divided GPU, counted from its partitions, or why there
+   are none. The VGPUs a dry run has placed on this GPU are given slots
+   first. [placing] and [kept] are as in Xapi_gpu_partition_occupancy.geometry:
+   a resuming VGPU counts only the partition it kept. *)
+let partition_room_for ?placing ?kept ~__context ~self ~vgpu_type ~pre_allocated
     () =
   match Xapi_gpu_partition_occupancy.request_of ~__context ~vgpu_type with
   | Error why ->
-      skip ~self ~vgpu_type "%s" why
+      Error why
   | Ok request -> (
       let geometry =
         Xapi_gpu_partition_occupancy.geometry ~__context ~pgpu:self
           ~pre_allocated ?placing ?kept request
       in
       match (Gpu.Gpu_capacity.free_slots geometry request, geometry) with
-      | None, Gpu.Gpu_capacity.Unreadable why ->
-          skip ~self ~vgpu_type "its free partitions cannot be counted: %s" why
+      | _, Gpu.Gpu_capacity.Unreadable why ->
+          Error ("its free partitions cannot be counted: " ^ why)
       | None, _ ->
-          skip ~self ~vgpu_type "its free partitions cannot be counted"
+          Error "its free partitions cannot be counted"
       | Some 0, Gpu.Gpu_capacity.(None_carved | Not_applicable) ->
-          skip ~self ~vgpu_type "the GPU is not divided (partition mode %s)"
-            (Db.PGPU.get_partition_mode ~__context ~self
-            |> API.partition_mode_to_string
+          Error
+            (Printf.sprintf "the GPU is not divided (partition mode %s)"
+               (Db.PGPU.get_partition_mode ~__context ~self
+               |> API.partition_mode_to_string
+               )
             )
-      | Some 0, _ -> (
+      | Some 0, Gpu.Gpu_capacity.Partitions instances -> (
         match kept with
         | Some partition ->
-            skip ~self ~vgpu_type
-              "the partition %s, kept while the VM was suspended, is not a \
-               present partition of the GPU of profile %Ld with a slot for it"
-              (Ref.string_of partition) request.profile
+            Error
+              (Printf.sprintf
+                 "the partition %s, kept while the VM was suspended, is not a \
+                  present partition of the GPU of profile %Ld with a slot for \
+                  it"
+                 (Ref.string_of partition) request.profile
+              )
         | None ->
-            skip ~self ~vgpu_type
-              "no partition of profile %Ld has a free slot for the type"
-              request.profile
+            Error (no_free_partition request instances)
       )
       | Some free, _ ->
           Ok (Int64.of_int free)
     )
+
+let partition_room ~__context ~self ~vgpu_type ~pre_allocated =
+  partition_room_for ~__context ~self ~vgpu_type ~pre_allocated ()
+
+let partition_capacity ~__context ~self ~vgpu_type ~pre_allocated ?placing ?kept
+    () =
+  match
+    partition_room_for ?placing ?kept ~__context ~self ~vgpu_type ~pre_allocated
+      ()
+  with
+  | Ok free ->
+      Ok free
+  | Error why ->
+      skip ~self ~vgpu_type "%s" why
 
 (* A GPU whose partition request rules out the type's kind is not a
    candidate for it, on every host where GPU partitioning is engaged: a request
@@ -393,17 +456,24 @@ let get_remaining_capacity_returning ~__context ~self ~vgpu_type ~vgpu ~kept
 
 (* A refusal counts as no capacity, but is logged: the reason is otherwise
    lost, and the log is where support looks for it. *)
-let get_remaining_capacity ~__context ~self ~vgpu_type ~pre_allocate_list =
+let get_remaining_capacity_logged ~log ~__context ~self ~vgpu_type
+    ~pre_allocate_list =
   match
     get_remaining_capacity_internal ~__context ~self ~vgpu_type
       ~pre_allocate_list
   with
   | Error r ->
-      debug "PGPU %s has no capacity for VGPU type %s: %s" (Ref.string_of self)
-        (Ref.string_of vgpu_type) (Vgpu_refusal.to_string r) ;
+      log
+        (Printf.sprintf "PGPU %s has no capacity for VGPU type %s: %s"
+           (Ref.string_of self) (Ref.string_of vgpu_type)
+           (Vgpu_refusal.to_string r)
+        ) ;
       0L
   | Ok capacity ->
       capacity
+
+let get_remaining_capacity =
+  get_remaining_capacity_logged ~log:(fun line -> debug "%s" line)
 
 let assert_capacity_exists_for_VGPU_type ~__context ~self ~vgpu_type =
   get_remaining_capacity_internal ~__context ~self ~vgpu_type
